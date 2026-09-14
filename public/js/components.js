@@ -3819,6 +3819,118 @@ function promoStatus(c) {
   return { label: 'Aktiv', color: 'var(--green)', bg: 'rgba(34,197,94,0.08)' };
 }
 
+// Kanäle für Tracking-Codes (z.B. FRAMETRAIN_REDDIT01, YT_FRAMETRAIN).
+// Der Kanal steckt nur im Code-Namen — keine eigene DB-Spalte nötig.
+// Erstes Alias = Kürzel, das beim Vorschlagen neuer Codes verwendet wird.
+const PROMO_CHANNELS = [
+  { id: 'reddit',     label: 'Reddit',       color: '#ff5700', aliases: ['REDDIT', 'RDT'] },
+  { id: 'youtube',    label: 'YouTube',      color: '#ef4444', aliases: ['YT', 'YOUTUBE'] },
+  { id: 'tiktok',     label: 'TikTok',       color: '#22d3ee', aliases: ['TIKTOK', 'TT'] },
+  { id: 'instagram',  label: 'Instagram',    color: '#e1306c', aliases: ['INSTA', 'INSTAGRAM', 'IG'] },
+  { id: 'x',          label: 'X / Twitter',  color: '#94a3b8', aliases: ['X', 'TWITTER'] },
+  { id: 'linkedin',   label: 'LinkedIn',     color: '#0a66c2', aliases: ['LINKEDIN', 'LI'] },
+  { id: 'discord',    label: 'Discord',      color: '#5865f2', aliases: ['DISCORD', 'DC'] },
+  { id: 'github',     label: 'GitHub',       color: '#a3a3a3', aliases: ['GITHUB', 'GH'] },
+  { id: 'producthunt',label: 'Product Hunt', color: '#da552f', aliases: ['PH', 'PRODUCTHUNT'] },
+  { id: 'hackernews', label: 'Hacker News',  color: '#ff6600', aliases: ['HN', 'HACKERNEWS'] },
+  { id: 'newsletter', label: 'Newsletter',   color: '#34d399', aliases: ['NEWSLETTER', 'MAIL', 'EMAIL'] },
+  { id: 'partner',    label: 'Partner / Influencer', color: '#fbbf24', aliases: ['PARTNER', 'INFLUENCER', 'COLLAB'] },
+];
+const PROMO_NO_CHANNEL = { id: 'none', label: 'Ohne Kanal', color: 'var(--text3)' };
+
+function promoChannel(code) {
+  // Zufallscodes aus generatePromoCodeString() nie einem Kanal zuordnen
+  if (/^FT-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(code)) return PROMO_NO_CHANNEL;
+  const tokens = String(code).toUpperCase().split(/[_-]+/).map(t => t.replace(/\d+$/, ''));
+  return PROMO_CHANNELS.find(ch => ch.aliases.some(a => tokens.includes(a))) || PROMO_NO_CHANNEL;
+}
+
+function promoChannelBadge(ch) {
+  return `<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px;white-space:nowrap;color:${ch.color};background:color-mix(in srgb, ${ch.color} 14%, transparent)">${esc(ch.label)}</span>`;
+}
+
+// Nächster freier Code pro Kanal: FRAMETRAIN_REDDIT01, FRAMETRAIN_REDDIT02, …
+function suggestChannelCode(channelId) {
+  const ch = PROMO_CHANNELS.find(c => c.id === channelId);
+  if (!ch) return generatePromoCodeString();
+  const prefix = `FRAMETRAIN_${ch.aliases[0]}`;
+  const taken = new Set((window._promoCodes || []).map(c => c.code));
+  let n = 1;
+  while (taken.has(prefix + String(n).padStart(2, '0'))) n++;
+  return prefix + String(n).padStart(2, '0');
+}
+
+// Alle Einlösungen laden (Proxy liefert max. 500 pro Seite)
+async function loadAllPromoRedemptions() {
+  const all = [];
+  for (let offset = 0; offset < 10000; offset += 500) {
+    const d = await api(`${PROMO_SB}/promo_code_redemptions?order_by=redeemed_at&order_dir=desc&limit=500&offset=${offset}`);
+    if (!d) return null;
+    const rows = d.rows || [];
+    all.push(...rows);
+    if (rows.length < 500) break;
+  }
+  return all;
+}
+
+function renderPromoChannelStats(codes, redemptions) {
+  if (!redemptions) return `<div style="font-size:12px;color:var(--text3)">Einlösungen konnten nicht geladen werden.</div>`;
+  const byCode = new Map(codes.map(c => [c.id, c]));
+  const stats = new Map();
+  const entry = (ch) => {
+    if (!stats.has(ch.id)) stats.set(ch.id, { ch, codes: 0, completed: 0, pending: 0, monthly: 0, yearly: 0, other: 0 });
+    return stats.get(ch.id);
+  };
+  codes.forEach(c => entry(promoChannel(c.code)).codes++);
+  redemptions.forEach(r => {
+    const c = byCode.get(r.promo_code_id);
+    if (!c) return;
+    const e = entry(promoChannel(c.code));
+    if (r.status === 'completed') {
+      e.completed++;
+      if (r.plan === 'monthly') e.monthly++;
+      else if (r.plan === 'yearly') e.yearly++;
+      else e.other++;
+    } else {
+      e.pending++;
+    }
+  });
+
+  const rows = [...stats.values()].sort((a, b) => b.completed - a.completed || b.pending - a.pending || b.codes - a.codes);
+  const totalCompleted = rows.reduce((s, r) => s + r.completed, 0);
+  if (rows.length === 0) return emptyState('Noch keine Codes angelegt');
+
+  return `
+    <table class="data-table">
+      <thead><tr>
+        <th>Kanal</th><th>Codes</th><th>Kunden (eingelöst)</th><th>Anteil</th><th>Checkout abgebrochen</th><th>Monatlich</th><th>Jährlich</th><th>Gratis / Lifetime</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map(r => {
+          const pct = totalCompleted ? Math.round(r.completed / totalCompleted * 100) : 0;
+          return `
+          <tr>
+            <td>${promoChannelBadge(r.ch)}</td>
+            <td class="mono" style="font-size:12px">${r.codes}</td>
+            <td class="mono" style="font-size:13px;font-weight:700">${r.completed}</td>
+            <td style="min-width:120px">
+              <div style="display:flex;align-items:center;gap:8px">
+                <div style="flex:1;height:6px;border-radius:3px;background:var(--surface2);overflow:hidden">
+                  <div style="width:${pct}%;height:100%;background:${r.ch.color}"></div>
+                </div>
+                <span class="mono" style="font-size:11px;color:var(--text3);width:32px;text-align:right">${pct} %</span>
+              </div>
+            </td>
+            <td class="mono" style="font-size:12px;color:var(--text3)">${r.pending}</td>
+            <td class="mono" style="font-size:12px">${r.monthly}</td>
+            <td class="mono" style="font-size:12px">${r.yearly}</td>
+            <td class="mono" style="font-size:12px">${r.other}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>`;
+}
+
 // Gut lesbarer Zufallscode ohne verwechselbare Zeichen (kein O/0/I/1)
 function generatePromoCodeString() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3831,6 +3943,8 @@ async function renderPromoCodes(siteId, panel) {
   const data = await api(`${PROMO_SB}/promo_codes?order_by=created_at&order_dir=desc&limit=500`);
   if (!data) { panel.innerHTML = errState(); return; }
   const codes = data.rows || [];
+  window._promoCodes = codes;
+  const redemptions = await loadAllPromoRedemptions();
 
   const active = codes.filter(c => promoStatus(c).label === 'Aktiv').length;
   const totalRedemptions = codes.reduce((s, c) => s + (c.redemption_count || 0), 0);
@@ -3856,6 +3970,15 @@ async function renderPromoCodes(siteId, panel) {
     </div>
 
     <div class="actions-bar" style="margin-top:16px">
+      <div style="font-size:13px;font-weight:700">${icon('map-pin', 14)} Herkunft nach Kanal</div>
+      <div class="flex-1"></div>
+      <div style="font-size:11px;color:var(--text3)">Kanal wird am Code-Namen erkannt (z.B. FRAMETRAIN_REDDIT01, YT_FRAMETRAIN)</div>
+    </div>
+    <div style="margin-top:10px;border:1px solid var(--border);border-radius:10px;overflow-x:auto">
+      ${renderPromoChannelStats(codes, redemptions)}
+    </div>
+
+    <div class="actions-bar" style="margin-top:16px">
       <div style="font-size:13px;font-weight:700">${icon('ticket', 14)} Promo Codes</div>
       <div class="flex-1"></div>
       <button class="btn btn-ghost btn-sm" onclick="reloadPanel('${siteId}','promocodes')">&#8635; Aktualisieren</button>
@@ -3864,11 +3987,18 @@ async function renderPromoCodes(siteId, panel) {
 
     <!-- Formular: neuen Code anlegen -->
     <div id="promo-form" style="display:none;margin-top:12px;padding:18px;border:1px solid var(--border);border-radius:10px;background:var(--surface)">
-      <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px">
+      <div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;margin-bottom:12px">
+        <div>
+          <label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">KANAL</label>
+          <select id="pf-channel" onchange="document.getElementById('pf-code').value = suggestChannelCode(this.value)" style="width:100%">
+            <option value="">– Kein Kanal –</option>
+            ${PROMO_CHANNELS.map(ch => `<option value="${ch.id}">${esc(ch.label)}</option>`).join('')}
+          </select>
+        </div>
         <div>
           <label style="font-size:11px;color:var(--text3);display:block;margin-bottom:4px">CODE</label>
           <div style="display:flex;gap:8px">
-            <input id="pf-code" type="text" maxlength="32" placeholder="z.B. LAUNCH50" spellcheck="false"
+            <input id="pf-code" type="text" maxlength="32" placeholder="z.B. FRAMETRAIN_REDDIT01" spellcheck="false"
                    style="flex:1;text-transform:uppercase;letter-spacing:0.06em"
                    oninput="this.value = this.value.toUpperCase()">
             <button class="btn btn-ghost btn-sm" onclick="document.getElementById('pf-code').value = generatePromoCodeString()" title="Zufälligen Code generieren">${icon('dices', 13)}</button>
@@ -3936,7 +4066,7 @@ async function renderPromoCodes(siteId, panel) {
       ${codes.length === 0 ? emptyState('Noch keine Promo-Codes angelegt') : `
       <table class="data-table">
         <thead><tr>
-          <th>Code</th><th>Typ</th><th>Vorteil</th><th>Einlösungen</th><th>Gültig bis</th><th>Status</th><th>Notiz</th><th style="text-align:right">Aktionen</th>
+          <th>Code</th><th>Kanal</th><th>Typ</th><th>Vorteil</th><th>Einlösungen</th><th>Gültig bis</th><th>Status</th><th>Notiz</th><th style="text-align:right">Aktionen</th>
         </tr></thead>
         <tbody>
           ${codes.map(c => {
@@ -3948,6 +4078,7 @@ async function renderPromoCodes(siteId, panel) {
                 <span class="mono" style="font-weight:700;cursor:pointer" title="Klicken zum Kopieren"
                       onclick="navigator.clipboard.writeText('${esc(c.code)}');this.style.color='var(--green)';setTimeout(()=>this.style.color='',800)">${esc(c.code)}</span>
               </td>
+              <td>${promoChannelBadge(promoChannel(c.code))}</td>
               <td><span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:4px;color:${meta.color};background:${meta.bg}">${meta.label}</span></td>
               <td style="font-size:12px">${esc(promoBenefitText(c))}</td>
               <td>
@@ -3987,6 +4118,7 @@ function togglePromoForm(show) {
   const visible = show !== undefined ? show : f.style.display === 'none';
   f.style.display = visible ? 'block' : 'none';
   if (visible && !document.getElementById('pf-code').value) {
+    document.getElementById('pf-channel').value = '';
     document.getElementById('pf-code').value = generatePromoCodeString();
   }
 }
@@ -4009,8 +4141,8 @@ async function createPromoCode(siteId) {
   const type = document.getElementById('pf-type').value;
 
   // Gleiche Format-Regel wie auf der Webseite (src/lib/promo.ts)
-  if (!/^[A-Z0-9][A-Z0-9-]{2,30}[A-Z0-9]$/.test(code)) {
-    promoFormError('Ungültiges Format: 4–32 Zeichen, nur A–Z, 0–9 und Bindestriche.');
+  if (!/^[A-Z0-9][A-Z0-9_-]{2,30}[A-Z0-9]$/.test(code)) {
+    promoFormError('Ungültiges Format: 4–32 Zeichen, nur A–Z, 0–9, Bindestriche und Unterstriche.');
     return;
   }
 
