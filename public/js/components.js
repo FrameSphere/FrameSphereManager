@@ -399,6 +399,7 @@ async function renderDaten(siteId, panel) {
       <div class="stat-card"><div class="stat-label">Notifs ungelesen</div>
         <div class="stat-val">${notifs?.filter(n => !n.read).length || 0}</div></div>
     </div>
+    ${siteId === 'frametrain' ? '<div id="ft-consent-card" class="form-card"></div>' : ''}
     <div class="form-card">
       <div class="form-card-title">Site Info</div>
       <table style="width:100%;border-collapse:collapse">
@@ -430,6 +431,89 @@ async function renderDaten(siteId, panel) {
       <button class="btn btn-primary" onclick="sendNotif('${siteId}')">Senden</button>
     </div>
   `;
+  if (siteId === 'frametrain') loadConsentStats();
+}
+
+// ── FRAMETRAIN: COOKIE-BANNER (Consent-Statistik von frame-train.com) ──
+window._ftConsentDays = 30;
+
+async function loadConsentStats(range) {
+  if (range) window._ftConsentDays = range;
+  const el = document.getElementById('ft-consent-card');
+  if (!el) return;
+  const d = window._ftConsentDays;
+  const header = `
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+      <div class="form-card-title" style="margin:0;display:flex;align-items:center;gap:8px">${icon('cookie', 14, 'color:#f59e0b')} Cookie-Banner</div>
+      <div style="font-size:11px;color:var(--text3)">Anonyme Tagessummen von frame-train.com (UTC)</div>
+      <div class="flex-1"></div>
+      ${[7, 30, 90].map(n => `<button class="btn btn-sm ${n === d ? 'btn-primary' : 'btn-ghost'}" onclick="loadConsentStats(${n})">${n} Tage</button>`).join('')}
+      <button class="btn btn-ghost btn-sm" onclick="loadConsentStats()" title="Neu laden">&#8635;</button>
+    </div>`;
+  el.innerHTML = header + `<div style="font-size:12px;color:var(--text3)">Lade…</div>`;
+  refreshIcons();
+
+  let data, errMsg = '';
+  try {
+    const r = await fetch(`https://frame-train.com/api/consent-stats?days=${d}`, { headers: { 'X-Admin-Token': FT_ADMIN_TOKEN } });
+    if (r.status === 401) errMsg = 'Zugriff verweigert (401) – Admin-Token stimmt nicht.';
+    else if (!r.ok) errMsg = `Fehler beim Laden (HTTP ${r.status}).`;
+    else data = await r.json();
+  } catch (e) { errMsg = 'Netzwerkfehler – frame-train.com nicht erreichbar.'; }
+  if (window._ftConsentDays !== d) return; // inzwischen anderer Zeitraum gewählt
+
+  if (!data) {
+    el.innerHTML = header + `<div style="font-size:12px;color:var(--text3);display:flex;align-items:center;gap:6px">${icon('alert-circle', 13, 'color:#f87171')} ${esc(errMsg)}</div>`;
+    refreshIcons();
+    return;
+  }
+
+  const t = data.total || { shown: 0, granted: 0, denied: 0, ignored: 0 };
+  const pct = (v, base) => base ? Math.round(v / base * 1000) / 10 : 0;
+  const fmtPct = (v, base) => base ? `${pct(v, base).toLocaleString('de-DE')} %` : '–';
+  const C = { granted: '#34d399', denied: '#f87171', ignored: '#94a3b8' };
+  const stack = (row) => {
+    const s = row.shown || 0;
+    if (!s) return '<div style="height:8px;border-radius:4px;background:var(--surface2)"></div>';
+    return `<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--surface2)">
+      ${['granted', 'denied', 'ignored'].map(k => `<div style="width:${pct(row[k] || 0, s)}%;background:${C[k]}"></div>`).join('')}
+    </div>`;
+  };
+  const days = data.days || [];
+
+  el.innerHTML = header + `
+    <div class="stats-row" style="margin-bottom:14px">
+      <div class="stat-card"><div class="stat-label">Angezeigt</div><div class="stat-val blue">${t.shown}</div></div>
+      <div class="stat-card"><div class="stat-label">Akzeptiert</div><div class="stat-val green">${t.granted} <span style="font-size:12px;color:var(--text3)">${fmtPct(t.granted, t.shown)}</span></div></div>
+      <div class="stat-card"><div class="stat-label">Abgelehnt</div><div class="stat-val red">${t.denied} <span style="font-size:12px;color:var(--text3)">${fmtPct(t.denied, t.shown)}</span></div></div>
+      <div class="stat-card"><div class="stat-label">Ignoriert</div><div class="stat-val">${t.ignored} <span style="font-size:12px;color:var(--text3)">${fmtPct(t.ignored, t.shown)}</span></div></div>
+    </div>
+    <div style="margin-bottom:14px">${stack(t)}
+      <div style="display:flex;gap:14px;margin-top:6px;font-size:11px;color:var(--text3)">
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${C.granted}"></span> Akzeptiert</span>
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${C.denied}"></span> Abgelehnt</span>
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${C.ignored}"></span> Ignoriert</span>
+        <span class="flex-1"></span><span>„Angezeigt“ zählt jeden geladenen Tab mit Banner</span>
+      </div>
+    </div>
+    ${days.length ? `
+    <div style="border:1px solid var(--border);border-radius:10px;overflow-x:auto;max-height:360px;overflow-y:auto">
+      <table class="data-table">
+        <thead><tr><th>Tag</th><th>Angezeigt</th><th>Akzeptiert</th><th>Abgelehnt</th><th>Ignoriert</th><th style="min-width:160px">Verteilung</th></tr></thead>
+        <tbody>${days.map(r => `
+          <tr>
+            <td class="mono" style="font-size:12px">${new Date(r.day + 'T00:00:00Z').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })}</td>
+            <td class="mono" style="font-size:12px;font-weight:700">${r.shown}</td>
+            <td class="mono" style="font-size:12px">${r.granted} <span style="color:var(--text3)">${fmtPct(r.granted, r.shown)}</span></td>
+            <td class="mono" style="font-size:12px">${r.denied} <span style="color:var(--text3)">${fmtPct(r.denied, r.shown)}</span></td>
+            <td class="mono" style="font-size:12px">${r.ignored} <span style="color:var(--text3)">${fmtPct(r.ignored, r.shown)}</span></td>
+            <td>${stack(r)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>` : `<div style="font-size:12px;color:var(--text3)">Keine Banner-Anzeigen in den letzten ${d} Tagen.</div>`}
+  `;
+  refreshIcons();
 }
 
 async function sendNotif(siteId) {
