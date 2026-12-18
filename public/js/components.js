@@ -468,7 +468,7 @@ async function loadConsentStats(range) {
     return;
   }
 
-  const t = data.total || { shown: 0, granted: 0, denied: 0, ignored: 0 };
+  const t = data.total || { shown: 0, granted: 0, denied: 0, ignored: 0, bots: 0 };
   const pct = (v, base) => base ? Math.round(v / base * 1000) / 10 : 0;
   const fmtPct = (v, base) => base ? `${pct(v, base).toLocaleString('de-DE')} %` : '–';
   const C = { granted: '#34d399', denied: '#f87171', ignored: '#94a3b8' };
@@ -487,19 +487,20 @@ async function loadConsentStats(range) {
       <div class="stat-card"><div class="stat-label">Akzeptiert</div><div class="stat-val green">${t.granted} <span style="font-size:12px;color:var(--text3)">${fmtPct(t.granted, t.shown)}</span></div></div>
       <div class="stat-card"><div class="stat-label">Abgelehnt</div><div class="stat-val red">${t.denied} <span style="font-size:12px;color:var(--text3)">${fmtPct(t.denied, t.shown)}</span></div></div>
       <div class="stat-card"><div class="stat-label">Ignoriert</div><div class="stat-val">${t.ignored} <span style="font-size:12px;color:var(--text3)">${fmtPct(t.ignored, t.shown)}</span></div></div>
+      <div class="stat-card" title="Anzeigen bei Anfragen, deren User-Agent nach Bot aussieht. Nicht in den anderen Zahlen enthalten."><div class="stat-label">Bots (aussortiert)</div><div class="stat-val" style="color:var(--text3)">${t.bots || 0}</div></div>
     </div>
     <div style="margin-bottom:14px">${stack(t)}
       <div style="display:flex;gap:14px;margin-top:6px;font-size:11px;color:var(--text3)">
         <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${C.granted}"></span> Akzeptiert</span>
         <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${C.denied}"></span> Abgelehnt</span>
         <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${C.ignored}"></span> Ignoriert</span>
-        <span class="flex-1"></span><span>„Angezeigt“ zählt jeden geladenen Tab mit Banner</span>
+        <span class="flex-1"></span><span>„Angezeigt“ zählt jeden geladenen Tab mit Banner, ohne erkannte Bots (Bot-Erkennung seit 18.12.2026)</span>
       </div>
     </div>
     ${days.length ? `
     <div style="border:1px solid var(--border);border-radius:10px;overflow-x:auto;max-height:360px;overflow-y:auto">
       <table class="data-table">
-        <thead><tr><th>Tag</th><th>Angezeigt</th><th>Akzeptiert</th><th>Abgelehnt</th><th>Ignoriert</th><th style="min-width:160px">Verteilung</th></tr></thead>
+        <thead><tr><th>Tag</th><th>Angezeigt</th><th>Akzeptiert</th><th>Abgelehnt</th><th>Ignoriert</th><th>Bots</th><th style="min-width:160px">Verteilung</th></tr></thead>
         <tbody>${days.map(r => `
           <tr>
             <td class="mono" style="font-size:12px">${new Date(r.day + 'T00:00:00Z').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })}</td>
@@ -507,6 +508,7 @@ async function loadConsentStats(range) {
             <td class="mono" style="font-size:12px">${r.granted} <span style="color:var(--text3)">${fmtPct(r.granted, r.shown)}</span></td>
             <td class="mono" style="font-size:12px">${r.denied} <span style="color:var(--text3)">${fmtPct(r.denied, r.shown)}</span></td>
             <td class="mono" style="font-size:12px">${r.ignored} <span style="color:var(--text3)">${fmtPct(r.ignored, r.shown)}</span></td>
+            <td class="mono" style="font-size:12px;color:var(--text3)">${r.bots || 0}</td>
             <td>${stack(r)}</td>
           </tr>`).join('')}
         </tbody>
